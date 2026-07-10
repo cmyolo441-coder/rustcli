@@ -15,3 +15,5 @@
 # Session / tooling scratch dirs
 .bg-shell/
 .gsd/
+.aia/
+.mimocode/
