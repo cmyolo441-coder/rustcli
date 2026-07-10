@@ -1,0 +1,17 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# Environment / secrets
+.env
+*.env
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Session / tooling scratch dirs
+.bg-shell/
+.gsd/

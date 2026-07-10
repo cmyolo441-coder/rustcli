@@ -1,0 +1,101 @@
+[package]
+name = "rustcli"
+version = "1.0.0"
+edition = "2021"
+description = "Ultra-advanced Rust-based AI CLI - surpasses Devin, Claude Code, Codex, and OpenCode"
+
+[dependencies]
+# Terminal UI
+ratatui = { version = "0.29", features = ["all-widgets"] }
+crossterm = "0.28"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+
+# LLM APIs
+reqwest = { version = "0.12", features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# File operations
+walkdir = "2"
+glob = "0.3"
+ignore = "0.4"
+
+# Shell execution
+duct = "0.13"
+
+# Git
+gix = "0.69"
+
+# File watching
+notify = "7"
+
+# Syntax highlighting
+syntect = "5"
+
+# Config
+toml = "0.8"
+directories = "6"
+
+# Web search
+scraper = "0.22"
+
+# Clipboard
+copypasta = "0.10"
+
+# Text processing
+unicode-width = "0.2"
+unicode-segmentation = "1"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Error handling
+anyhow = "1"
+thiserror = "2"
+
+# Terminal raw mode
+termion = "4"
+
+# Diff
+similar = "2"
+
+# Regex
+regex = "1"
+
+# Time
+chrono = "0.4"
+
+# Path handling
+pathdiff = "0.2"
+
+# Random
+rand = "0.8"
+
+# Base64 encoding
+base64 = "0.22"
+
+# Compression (for large context)
+flate2 = "1"
+
+# Indicators
+indicatif = "0.17"
+
+# MCP server integration
+tungstenite = "0.24"
+http = "1"
+
+# Markdown rendering
+pulldown-cmark = "0.12"
+
+# Async trait support
+async-trait = "0.1"
+
+# CLI argument parsing
+clap = { version = "4", features = ["derive"] }
+
+# Shell expansion
+shellexpand = "3"
