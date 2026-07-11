@@ -5,7 +5,7 @@ use clap::Parser;
 #[derive(Parser, Debug)]
 #[command(name = "rustcli", about = "Ultra-advanced AI-powered coding agent CLI", version = "1.0.0")]
 pub struct CliArgs {
-    #[arg(short, long, help = "Provider to use (openai, anthropic, google, deepseek, ollama)")]
+    #[arg(short, long, help = "Provider to use (openai, anthropic, google, deepseek, ollama, bluesminds)")]
     pub provider: Option<String>,
 
     #[arg(short, long, help = "Model name to use")]

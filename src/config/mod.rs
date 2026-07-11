@@ -402,6 +402,65 @@ impl Default for ProviderConfig {
             timeout_secs: Some(120),
         });
 
+        providers.insert("bluesminds".to_string(), Provider {
+            api_type: "openai".to_string(),
+            api_key: Some("sk-wtrdnb7Hg0xO0ikuPm6pFzL2kMEPB2lzotgpc23r36madsMm".to_string()),
+            base_url: Some("https://api.bluesminds.com/v1".to_string()),
+            models: vec![
+                ModelConfig {
+                    name: "gpt-5.5".to_string(),
+                    display_name: Some("GPT-5.5".to_string()),
+                    max_tokens: 200000,
+                    supports_streaming: true,
+                    supports_tools: true,
+                    supports_thinking: false,
+                    supports_vision: false,
+                    cost_per_1k_input: 0.0,
+                    cost_per_1k_output: 0.0,
+                    context_window: 128000,
+                },
+                ModelConfig {
+                    name: "claude-sonnet".to_string(),
+                    display_name: Some("Claude Sonnet".to_string()),
+                    max_tokens: 200000,
+                    supports_streaming: true,
+                    supports_tools: true,
+                    supports_thinking: true,
+                    supports_vision: true,
+                    cost_per_1k_input: 0.0,
+                    cost_per_1k_output: 0.0,
+                    context_window: 200000,
+                },
+                ModelConfig {
+                    name: "kimi-fast".to_string(),
+                    display_name: Some("Kimi Fast".to_string()),
+                    max_tokens: 200000,
+                    supports_streaming: true,
+                    supports_tools: true,
+                    supports_thinking: false,
+                    supports_vision: false,
+                    cost_per_1k_input: 0.0,
+                    cost_per_1k_output: 0.0,
+                    context_window: 128000,
+                },
+                ModelConfig {
+                    name: "z-ai/glm-5.2".to_string(),
+                    display_name: Some("Z-AI GLM 5.2".to_string()),
+                    max_tokens: 200000,
+                    supports_streaming: true,
+                    supports_tools: true,
+                    supports_thinking: false,
+                    supports_vision: false,
+                    cost_per_1k_input: 0.0,
+                    cost_per_1k_output: 0.0,
+                    context_window: 128000,
+                },
+            ],
+            default_model: "gpt-5.5".to_string(),
+            max_retries: Some(3),
+            timeout_secs: Some(120),
+        });
+
         providers.insert("ollama".to_string(), Provider {
             api_type: "openai".to_string(),
             api_key: None,
@@ -427,7 +486,7 @@ impl Default for ProviderConfig {
 
         Self {
             providers,
-            active_provider: "openai".to_string(),
+            active_provider: "opencode".to_string(),
         }
     }
 }
@@ -471,7 +530,11 @@ impl ProviderConfig {
         let path = PROVIDERS_PATH.as_path();
         if path.exists() {
             if let Ok(content) = std::fs::read_to_string(path) {
-                if let Ok(config) = toml::from_str(&content) {
+                if let Ok(mut config) = toml::from_str::<ProviderConfig>(&content) {
+                    let defaults = ProviderConfig::default();
+                    for (key, provider) in defaults.providers {
+                        config.providers.entry(key).or_insert(provider);
+                    }
                     return config;
                 }
             }

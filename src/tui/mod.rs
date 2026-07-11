@@ -177,6 +177,12 @@ pub struct DevinCli {
     pub slash_commands: Vec<(String, String)>,
     pub show_commands: bool,
 
+    // Streaming state
+    pub stream_rx: Option<tokio::sync::mpsc::UnboundedReceiver<String>>,
+    pub stream_handle: Option<tokio::task::JoinHandle<anyhow::Result<String>>>,
+    pub stream_msg_idx: Option<usize>,
+    pub stream_buffer: String,
+
     // Session recording
     pub recording: bool,
     pub recorded_commands: Vec<String>,
@@ -250,6 +256,10 @@ impl DevinCli {
             selection_title: String::new(),
             slash_commands,
             show_commands: false,
+            stream_rx: None,
+            stream_handle: None,
+            stream_msg_idx: None,
+            stream_buffer: String::new(),
             recording: false,
             recorded_commands: Vec::new(),
             activity_log: Vec::new(),
@@ -283,11 +293,24 @@ impl DevinCli {
 
             terminal.draw(|f| self.ui(f))?;
 
+            // Poll streaming updates on every frame
+            self.poll_stream().await;
+
             let timeout = tick_rate
                 .checked_sub(last_tick.elapsed())
                 .unwrap_or(Duration::ZERO);
 
-            if crossterm::event::poll(timeout)? {
+            if self.stream_rx.is_some() {
+                // During streaming, don't block on events — poll briefly
+                if crossterm::event::poll(Duration::from_millis(10))? {
+                    let event = crossterm::event::read()?;
+                    if let Event::Key(key) = event {
+                        if key.kind == KeyEventKind::Press && !self.handle_key_event(key).await? {
+                            break;
+                        }
+                    }
+                }
+            } else if crossterm::event::poll(timeout)? {
                 let event = crossterm::event::read()?;
                 if let Event::Key(key) = event {
                     if key.kind == KeyEventKind::Press && !self.handle_key_event(key).await? {
@@ -1022,10 +1045,6 @@ impl DevinCli {
         self.thinking_tree.clear();
         self.thinking_tree.push("Analyzing request...".to_string());
 
-        let llm_manager = self.llm_manager.clone();
-        let tool_registry = self.tool_registry.clone();
-
-        // Add to command timeline before moving text
         let cmd_preview = text.chars().take(50).collect();
         self.command_timeline.push((
             cmd_preview,
@@ -1038,85 +1057,118 @@ impl DevinCli {
             content: text,
         }];
 
-        // Create a new message for streaming response
         self.messages.push_back(Message {
             role: MessageRole::Assistant,
             content: String::new(),
             timestamp: Local::now().timestamp_millis(),
         });
-        let msg_index = self.messages.len() - 1;
+        let msg_idx = self.messages.len() - 1;
 
-        // Use non-blocking approach with channel
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        
-        let llm = llm_manager.lock().await;
-        let result = {
-            let tx_clone = tx.clone();
-            llm.complete_stream(messages, tool_registry, move |chunk| {
-                let _ = tx_clone.send(chunk);
-            }).await
-        };
-        drop(llm);
-        drop(tx);
-
-        // Update thinking tree
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         self.thinking_tree.push("Generating response...".to_string());
 
-        match result {
-            Ok(_) => {
-                // Stream is complete, collect any remaining chunks
-                let mut full_response = String::new();
-                while let Some(chunk) = rx.recv().await {
-                    full_response.push_str(&chunk);
+        let llm_mgr = self.llm_manager.clone();
+        let tool_reg = self.tool_registry.clone();
+        let handle = tokio::spawn(async move {
+            let llm = llm_mgr.lock().await;
+            let tx_cb = tx.clone();
+            let result = llm.complete_stream(messages, tool_reg, move |chunk| {
+                let _ = tx_cb.send(chunk);
+            }).await;
+            drop(tx);
+            result
+        });
+
+        self.stream_rx = Some(rx);
+        self.stream_handle = Some(handle);
+        self.stream_msg_idx = Some(msg_idx);
+        self.stream_buffer = String::new();
+    }
+
+    async fn poll_stream(&mut self) {
+        let Some(rx) = &mut self.stream_rx else { return };
+
+        while let Ok(chunk) = rx.try_recv() {
+            self.stream_buffer.push_str(&chunk);
+            if let Some(idx) = self.stream_msg_idx {
+                if let Some(msg) = self.messages.get_mut(idx) {
+                    msg.content = self.stream_buffer.clone();
                 }
-                
-                // Update the message with full response
-                if let Some(msg) = self.messages.get_mut(msg_index) {
-                    msg.content = full_response.clone();
-                }
+            }
+        }
 
-                // Update command timeline
-                if let Some(last) = self.command_timeline.last_mut() {
-                    last.1 = "Success".to_string();
-                }
+        let Some(handle) = &mut self.stream_handle else { return };
+        if !handle.is_finished() {
+            return;
+        }
 
-                // Update thinking tree
-                self.thinking_tree.push("Response complete".to_string());
+        let handle = self.stream_handle.take();
+        let rx = self.stream_rx.take();
+        let msg_idx = self.stream_msg_idx.take();
+        let full_response = std::mem::take(&mut self.stream_buffer);
 
-                self.processing = false;
-                self.state = SystemState::Idle;
-                self.add_activity("Ready");
+        drop(rx);
 
-                // Auto mode handling
-                if self.auto_mode && full_response.contains("TOOL_CALL:") {
-                    self.auto_steps += 1;
-                    self.thinking_tree.push("Executing tool...".to_string());
-                    if self.auto_steps < self.max_auto_steps {
-                        self.process_auto_tool(full_response).await;
+        match handle {
+            Some(handle) => {
+                match handle.await {
+                    Ok(Ok(_)) => {
+                        if let Some(last) = self.command_timeline.last_mut() {
+                            last.1 = "Success".to_string();
+                        }
+                        self.thinking_tree.push("Response complete".to_string());
+                        self.processing = false;
+                        self.state = SystemState::Idle;
+                        self.add_activity("Ready");
+
+                        if self.auto_mode && full_response.contains("TOOL_CALL:") {
+                            self.auto_steps += 1;
+                            self.thinking_tree.push("Executing tool...".to_string());
+                            if self.auto_steps < self.max_auto_steps {
+                                self.process_auto_tool(full_response).await;
+                            }
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        if let Some(idx) = msg_idx {
+                            if idx < self.messages.len() {
+                                self.messages.remove(idx);
+                            }
+                        }
+                        self.messages.push_back(Message {
+                            role: MessageRole::Error,
+                            content: format!("Error: {}", e),
+                            timestamp: Local::now().timestamp_millis(),
+                        });
+                        if let Some(last) = self.command_timeline.last_mut() {
+                            last.1 = format!("Error: {}", e);
+                        }
+                        self.thinking_tree.push(format!("Error: {}", e));
+                        self.processing = false;
+                        self.state = SystemState::Idle;
+                        self.add_activity("Error");
+                    }
+                    Err(e) => {
+                        if let Some(idx) = msg_idx {
+                            if idx < self.messages.len() {
+                                self.messages.remove(idx);
+                            }
+                        }
+                        self.messages.push_back(Message {
+                            role: MessageRole::Error,
+                            content: format!("Task error: {}", e),
+                            timestamp: Local::now().timestamp_millis(),
+                        });
+                        self.processing = false;
+                        self.state = SystemState::Idle;
+                        self.add_activity("Error");
                     }
                 }
             }
-            Err(e) => {
-                // Remove the empty assistant message
-                self.messages.pop_back();
-                
-                self.messages.push_back(Message {
-                    role: MessageRole::Error,
-                    content: format!("Error: {}", e),
-                    timestamp: Local::now().timestamp_millis(),
-                });
-
-                // Update command timeline
-                if let Some(last) = self.command_timeline.last_mut() {
-                    last.1 = format!("Error: {}", e);
-                }
-
-                // Update thinking tree
-                self.thinking_tree.push(format!("Error: {}", e));
-
+            None => {
                 self.processing = false;
                 self.state = SystemState::Idle;
-                self.add_activity("Error");
+                self.add_activity("Ready");
             }
         }
     }
